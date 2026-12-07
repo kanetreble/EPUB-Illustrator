@@ -141,9 +141,8 @@ def main(argv: list[str] | None = None) -> int:
                     reference=args.reference, host=args.comfy_host,
                     runner_dir=runner_dir, aspect=args.aspect,
                     megapixels=args.megapixels)
-                if res and res.get("outputs"):
-                    r["image"] = res["outputs"][0].get("file") or \
-                        res["outputs"][0].get("filename")
+                if res and res.get("file"):
+                    r["image"] = res["file"]
                 elif res:
                     print(f"    render issue: {res.get('status')} "
                           f"{res.get('error', '')[:120]}", file=sys.stderr)

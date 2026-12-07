@@ -33,12 +33,38 @@ def comfy_up(host: str = "http://127.0.0.1:8188", timeout: int = 5) -> bool:
         return False
 
 
+def _extract_image(stdout: str) -> str | None:
+    """Pull the saved image path out of a runner's stdout.
+
+    qwen21edit prints 'DONE {json-with-file}' lines; qwen21t2i prints one
+    JSON object with outputs[0].file.
+    """
+    for line in stdout.splitlines():
+        line = line.strip()
+        if line.startswith("DONE "):
+            try:
+                item = json.loads(line[5:])
+            except json.JSONDecodeError:
+                continue
+            if item.get("file"):
+                return item["file"]
+    try:
+        data = json.loads(stdout)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(data, dict):
+        outs = data.get("outputs") or []
+        if outs and isinstance(outs[0], dict):
+            return outs[0].get("file") or outs[0].get("filename")
+    return None
+
+
 def render(prompt: str, out_dir: Path, prefix: str, *,
            reference: str | None = None, host: str = "http://127.0.0.1:8188",
            runner_dir: Path | None = None, aspect: str | None = None,
            megapixels: float | None = None, steps: int | None = None,
            timeout_s: int = 1200) -> dict | None:
-    """Render one prompt. Returns the runner's JSON result or None on failure."""
+    """Render one prompt. Returns {'status': ..., 'file': ...} or None."""
     edit_runner, t2i_runner = _runner_paths(runner_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     if reference and edit_runner.exists():
@@ -67,7 +93,4 @@ def render(prompt: str, out_dir: Path, prefix: str, *,
         return {"status": "timeout"}
     if proc.returncode != 0:
         return {"status": "error", "error": proc.stderr[-500:]}
-    try:
-        return json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        return {"status": "ok", "raw": proc.stdout[-500:]}
+    return {"status": "ok", "file": _extract_image(proc.stdout)}
