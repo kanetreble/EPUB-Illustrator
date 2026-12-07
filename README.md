@@ -1,1 +1,80 @@
 # EPUB-Illustrator
+
+Turn an EPUB book into a list of image prompts for **Qwen Image 2.1** — one
+illustration per ~3–4 pages, styled after a reference image you provide.
+
+Pure standard-library Python (3.11+). No pip installs required.
+
+## What it does
+
+1. **Reads the EPUB** (zipfile + XML, no dependencies): metadata, spine,
+   TOC chapter titles, per-chapter paragraph text.
+2. **Estimates pages** from word count (default 275 words/page) and chunks
+   the book into segments of ~3–4 pages at paragraph boundaries.
+3. **Analyzes your reference image** with a local vision LLM
+   (llama.cpp OpenAI-compatible server, default `http://127.0.0.1:9931`)
+   to extract a reusable art-style description — or take `--style "..."`.
+4. **Generates one image prompt per chunk** with the local LLM, following
+   Qwen's official PE-T2I prompt guidance (single observer paragraph,
+   medium/style/subject/background, spatial layout, lighting, palette, mood).
+5. **Optionally renders the images** through local ComfyUI
+   (`--generate`): qwen21edit when a reference image is given (style stays
+   consistent), qwen21t2i otherwise.
+
+## Usage
+
+```bash
+cd C:\Applications\GitHub\EPUB-Illustrator
+
+# Full run: style from a reference image, prompts via local LLM
+python -m epub_illustrator "C:\Users\kanet\OneDrive\Books\SomeBook.epub" \
+    --reference style.png --out somebook_illustration
+
+# Pilot: only the first 3 chunks
+python -m epub_illustrator book.epub --reference style.png --limit 3
+
+# Also render images (needs ComfyUI at 127.0.0.1:8188)
+python -m epub_illustrator book.epub --reference style.png --generate
+
+# No LLM at all: heuristic prompts from excerpt text
+python -m epub_illustrator book.epub --no-llm --out prompts/
+
+# 4-page chunks instead of 3
+python -m epub_illustrator book.epub --pages-per-image 4
+```
+
+## Output
+
+In the output directory:
+
+- `prompts.json` — machine-readable: book meta, settings, and per-chunk
+  `{id, chapter, pages, word_count, prompt, image}`.
+- `prompts.md` — human-readable list of prompts grouped by chapter with
+  estimated page ranges.
+- `images/` — rendered PNGs when `--generate` succeeds.
+
+## Key options
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--reference IMG` | – | reference image; its art style is extracted and applied to every prompt |
+| `--style TEXT` | – | style description override (skips image analysis) |
+| `--out DIR` | `<stem>_illustration` | output directory |
+| `--pages-per-image N` | 3 | pages per illustration (N≥4 uses an N−1..N window) |
+| `--words-per-page N` | 275 | page-size estimate |
+| `--llm-url URL` | `http://127.0.0.1:9931` | OpenAI-compatible server (llama.cpp) |
+| `--model ID` | server's loaded model | model override |
+| `--no-llm` | – | heuristic prompts, no LLM calls |
+| `--limit N` | – | only the first N chunks (pilot runs) |
+| `--generate` | – | render images via ComfyUI (`--comfy-host`, `--runner-dir`, `--aspect`, `--megapixels`) |
+
+## Notes
+
+- Page numbers are **estimates** (EPUBs reflow); they give a rough position
+  in the book, not exact pagination.
+- The LLM server must have a vision-capable model loaded for `--reference`
+  analysis; text-only is fine for prompt generation. `--no-llm` works fully
+  offline.
+- `--generate` reuses the Hermes skill runners
+  (`qwen21edit/scripts/qwen21edit.py`, `qwen21t2i/scripts/qwen21t2i.py`);
+  point `--runner-dir` elsewhere to override.
