@@ -244,17 +244,23 @@ def read_book(path: str) -> Book:
 
         toc = _read_toc(zf, names, opf_path, manifest)
 
-        # spine (linear only)
+        # spine (linear only). Some generators (e.g. Ebook-lib, used by Novel
+        # Studio) write an EMPTY spine — fall back to manifest document order.
         spine = opf.find(f"{OPF_NS}spine")
-        for itemref in (spine if spine is not None else []):
-            idref = itemref.get("idref")
-            if not idref:
-                continue
-            if itemref.get("linear") == "no":
-                continue
-            item = manifest.get(idref)
-            if not item or "html" not in item["type"]:
-                continue
+        itemrefs = list(spine) if spine is not None else []
+        if itemrefs:
+            items = []
+            for itemref in itemrefs:
+                idref = itemref.get("idref")
+                if not idref or itemref.get("linear") == "no":
+                    continue
+                item = manifest.get(idref)
+                if item and "html" in item["type"]:
+                    items.append(item)
+        else:
+            items = [it for it in manifest.values()
+                     if "html" in it["type"] and "nav" not in it["props"]]
+        for item in items:
             href = _resolve(opf_path, item["href"])
             if href not in names:
                 continue
