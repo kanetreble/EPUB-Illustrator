@@ -21,6 +21,20 @@ Pure standard-library Python (3.11+). No pip installs required.
    (`--generate`): qwen21edit when a reference image is given (style stays
    consistent), qwen21t2i otherwise.
 
+## Web UI
+
+```bash
+cd C:\Applications\GitHub\EPUB-Illustrator
+python webui.py            # http://127.0.0.1:8371  (add --open to launch a browser)
+```
+
+Stdlib-only server (`webui.py` + `webui.html`, no dependencies). Type the
+EPUB and reference-image **paths** into the form, press Generate, and watch
+progress live: log lines, a progress bar, and prompt cards with rendered
+images as they arrive. Runs serialize behind one lock, so the LLM/ComfyUI
+are never hit twice at once. Outputs land in the same `prompts.json` /
+`prompts.md` layout as the CLI.
+
 ## Usage
 
 ```bash

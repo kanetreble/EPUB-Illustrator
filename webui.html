@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EPUB-Illustrator</title>
+<style>
+  :root {
+    --bg: #14161a; --panel: #1d2026; --panel2: #23262e; --border: #33373f;
+    --text: #e8e6e1; --muted: #9aa0ab; --accent: #d9a441; --accent2: #7fb2d9;
+    --ok: #7fc98a; --err: #e08585;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
+  }
+  header {
+    padding: 18px 24px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap;
+  }
+  header h1 { font-size: 20px; margin: 0; letter-spacing: .3px; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: 380px 1fr; gap: 20px;
+         padding: 20px 24px; max-width: 1400px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px 18px;
+  }
+  label { display: block; margin: 10px 0 3px; font-size: 13px; color: var(--muted); }
+  input[type=text], input[type=number], select, textarea {
+    width: 100%; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 7px 9px; font: inherit; font-size: 14px;
+  }
+  textarea { resize: vertical; min-height: 56px; }
+  input:focus, textarea:focus, select:focus { outline: 1px solid var(--accent2); }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .checks { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
+  .checks label { display: flex; align-items: center; gap: 6px;
+                  margin: 0; color: var(--text); font-size: 14px; cursor: pointer; }
+  .checks input { accent-color: var(--accent); }
+  button.run {
+    margin-top: 16px; width: 100%; padding: 10px;
+    background: var(--accent); color: #1a1408; border: 0; border-radius: 8px;
+    font: 600 15px system-ui, sans-serif; cursor: pointer;
+  }
+  button.run:hover { filter: brightness(1.1); }
+  button.run:disabled { opacity: .5; cursor: default; }
+  details.adv { margin-top: 10px; }
+  details.adv summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+
+  /* status */
+  #status { display: none; margin-top: 14px; padding-top: 12px;
+            border-top: 1px solid var(--border); }
+  #status .phase { font-size: 14px; }
+  #status .phase b { color: var(--accent); }
+  .bar { height: 6px; background: var(--panel2); border-radius: 3px;
+         margin-top: 8px; overflow: hidden; }
+  .bar > div { height: 100%; background: var(--accent); width: 0%;
+               transition: width .4s; }
+  #status.done .phase b { color: var(--ok); }
+  #status.error .phase b { color: var(--err); }
+
+  /* results */
+  #results h2 { font-size: 15px; margin: 0 0 10px; color: var(--muted);
+                font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  .item {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 12px 16px; margin-bottom: 12px;
+  }
+  .item .head { font-size: 13px; color: var(--muted); margin-bottom: 6px;
+                display: flex; gap: 10px; align-items: baseline; }
+  .item .head .id { color: var(--accent2); font-weight: 600; }
+  .item .prompt { font-size: 14px; white-space: pre-wrap; }
+  .item img { max-width: 240px; border-radius: 8px; margin-top: 10px;
+              border: 1px solid var(--border); display: block; }
+  #log {
+    font: 12px/1.6 ui-monospace, Consolas, monospace; color: var(--muted);
+    background: var(--panel2); border-radius: 8px; padding: 10px 12px;
+    margin-top: 12px; max-height: 220px; overflow-y: auto;
+    white-space: pre-wrap; word-break: break-all;
+  }
+  #empty { color: var(--muted); font-size: 14px; padding: 30px 0; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>EPUB-Illustrator</h1>
+  <span class="sub">EPUB &rarr; Qwen 2.1 image prompts, styled after a reference image. Local LLM + ComfyUI.</span>
+</header>
+<main>
+  <section class="card">
+    <label for="epub">EPUB file path</label>
+    <input type="text" id="epub" placeholder="C:\Users\kanet\OneDrive\Books\Book.epub" spellcheck="false">
+
+    <label for="reference">Reference image (style source)</label>
+    <input type="text" id="reference" placeholder="style.png — optional" spellcheck="false">
+
+    <label for="style">…or style text</label>
+    <textarea id="style" placeholder="Optional: describe the art style directly (skips image analysis)"></textarea>
+
+    <div class="row">
+      <div>
+        <label for="pages">Pages per image</label>
+        <select id="pages">
+          <option value="3" selected>3</option>
+          <option value="4">4</option>
+        </select>
+      </div>
+      <div>
+        <label for="limit">Limit chunks</label>
+        <input type="number" id="limit" min="1" placeholder="all">
+      </div>
+    </div>
+
+    <div class="checks">
+      <label><input type="checkbox" id="nollm"> No LLM (heuristic prompts)</label>
+      <label><input type="checkbox" id="generate"> Render images (ComfyUI)</label>
+    </div>
+
+    <details class="adv">
+      <summary>Advanced</summary>
+      <label for="llmurl">LLM URL</label>
+      <input type="text" id="llmurl" value="http://127.0.0.1:9931" spellcheck="false">
+      <label for="model">Model id</label>
+      <input type="text" id="model" placeholder="(server default)">
+      <label for="comfy">ComfyUI host</label>
+      <input type="text" id="comfy" value="http://127.0.0.1:8188" spellcheck="false">
+      <label for="wpp">Words per page</label>
+      <input type="number" id="wpp" value="275">
+      <label for="excerpt">Excerpt chars to LLM</label>
+      <input type="number" id="excerpt" value="2500">
+    </details>
+
+    <button class="run" id="run" onclick="startRun()">Generate</button>
+
+    <div id="status">
+      <div class="phase" id="phase"></div>
+      <div class="bar"><div id="barfill"></div></div>
+    </div>
+  </section>
+
+  <section>
+    <div id="empty">Fill in an EPUB path and press Generate.</div>
+    <div id="results" style="display:none"></div>
+    <div id="log" style="display:none"></div>
+  </section>
+</main>
+
+<script>
+let currentJob = null, pollTimer = null;
+
+function $(id) { return document.getElementById(id); }
+
+async function startRun() {
+  const epub = $('epub').value.trim();
+  if (!epub) { $('epub').focus(); return; }
+  const body = {
+    epub,
+    reference: $('reference').value.trim(),
+    style: $('style').value.trim(),
+    pages_per_image: parseInt($('pages').value, 10),
+    words_per_page: parseInt($('wpp').value, 10) || 275,
+    limit: $('limit').value ? parseInt($('limit').value, 10) : null,
+    no_llm: $('nollm').checked,
+    generate: $('generate').checked,
+    llm_url: $('llmurl').value.trim(),
+    model: $('model').value.trim(),
+    comfy_host: $('comfy').value.trim(),
+    excerpt_chars: parseInt($('excerpt').value, 10) || 2500,
+  };
+  $('run').disabled = true;
+  $('results').style.display = 'none';
+  $('results').innerHTML = '';
+  $('log').style.display = 'none';
+  $('log').textContent = '';
+  $('empty').style.display = 'none';
+  $('status').style.display = 'block';
+  $('status').className = '';
+  setPhase('starting…', 0);
+
+  try {
+    const r = await fetch('/api/run', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(body)
+    });
+    const j = await r.json();
+    currentJob = j.id;
+    poll();
+  } catch (e) {
+    setPhase('request failed: ' + e, -1);
+    $('run').disabled = false;
+  }
+}
+
+function setPhase(text, pct) {
+  $('phase').innerHTML = text;
+  if (pct >= 0) $('barfill').style.width = pct + '%';
+}
+
+async function poll() {
+  if (currentJob == null) return;
+  try {
+    const r = await fetch('/api/job?id=' + currentJob);
+    const job = await r.json();
+    renderJob(job);
+    if (job.state === 'queued' || job.state === 'running') {
+      pollTimer = setTimeout(poll, 900);
+    } else {
+      $('run').disabled = false;
+    }
+  } catch (e) {
+    pollTimer = setTimeout(poll, 2000);
+  }
+}
+
+function renderJob(job) {
+  // status line + progress bar
+  if (job.state === 'error') {
+    $('status').className = 'error';
+    setPhase('<b>error:</b> ' + esc(job.error || 'unknown'), 100);
+  } else if (job.state === 'done') {
+    $('status').className = 'done';
+    setPhase('<b>done</b> — ' + job.results.length + ' prompts' +
+             (job.out_dir ? ' → ' + esc(job.out_dir) : ''), 100);
+  } else if (job.state === 'running' || job.state === 'queued') {
+    const total = job.total;
+    const done = job.results.length;
+    let pct = total ? Math.round(done / total * 90) : 5;
+    if (job.phase) setPhase('<b>' + esc(job.phase) + '</b>' +
+      (total ? ' (' + done + '/' + total + ')' : ''), pct);
+    else setPhase('working…', pct);
+  }
+
+  // log
+  if (job.log && job.log.length) {
+    $('log').style.display = 'block';
+    $('log').textContent = job.log.join('\n');
+    $('log').scrollTop = $('log').scrollHeight;
+  }
+
+  // results
+  if (job.results && job.results.length) {
+    $('results').style.display = 'block';
+    $('results').innerHTML = '<h2>Prompts</h2>' + job.results.map(it =>
+      '<div class="item">' +
+        '<div class="head"><span class="id">#' + it.id + '</span>' +
+        '<span>' + esc(it.chapter) + '</span>' +
+        '<span>pp. ' + it.pages[0] + '–' + it.pages[1] + '</span></div>' +
+        '<div class="prompt">' + esc(it.prompt) + '</div>' +
+        (it.image ? '<img src="/api/file?path=' + encodeURIComponent(it.image) +
+          '" alt="chunk ' + it.id + '">' : '') +
+      '</div>').join('');
+  }
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+</script>
+</body>
+</html>
