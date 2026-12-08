@@ -24,6 +24,7 @@
   main { display: grid; grid-template-columns: 380px 1fr; gap: 20px;
          padding: 20px 24px; max-width: 1400px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .leftcol { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
   .card {
     background: var(--panel); border: 1px solid var(--border);
     border-radius: 10px; padding: 16px 18px;
@@ -38,6 +39,30 @@
   input:focus, textarea:focus, select:focus { outline: 1px solid var(--accent2); }
   .row { display: flex; gap: 10px; }
   .row > * { flex: 1; }
+  button.browse {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 12px; font: inherit; font-size: 13px;
+    cursor: pointer; white-space: nowrap;
+  }
+  button.browse:hover { border-color: var(--accent2); }
+  .pathrow { display: flex; gap: 8px; }
+  .pathrow input { flex: 1; min-width: 0; }
+  .entshdr { display: flex; justify-content: space-between; align-items: center;
+             gap: 10px; flex-wrap: wrap; }
+  .entshdr h2 { margin: 0; font-size: 15px; text-transform: uppercase;
+                letter-spacing: .5px; color: var(--muted); }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 8px 0 0; }
+  .ent { border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+         margin-top: 10px; background: var(--panel2); }
+  .enthead { display: flex; gap: 6px; align-items: center; }
+  .enthead .entname { flex: 1; min-width: 0; }
+  .enthead select { width: auto; }
+  .entdel { background: none; border: 0; color: var(--muted); cursor: pointer;
+            font-size: 15px; padding: 4px 6px; }
+  .entdel:hover { color: var(--err); }
+  .ent textarea { margin-top: 8px; min-height: 44px; }
+  .entthumb { max-width: 120px; margin-top: 8px; border-radius: 6px;
+              border: 1px solid var(--border); display: block; }
   .checks { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
   .checks label { display: flex; align-items: center; gap: 6px;
                   margin: 0; color: var(--text); font-size: 14px; cursor: pointer; }
@@ -92,12 +117,21 @@
   <span class="sub">EPUB &rarr; Qwen 2.1 image prompts, styled after a reference image. Local LLM + ComfyUI.</span>
 </header>
 <main>
+  <div class="leftcol">
   <section class="card">
-    <label for="epub">EPUB file path</label>
-    <input type="text" id="epub" placeholder="C:\Users\kanet\OneDrive\Books\Book.epub" spellcheck="false">
+    <label for="epub">EPUB file</label>
+    <div class="pathrow">
+      <input type="text" id="epub" placeholder="C:\Users\kanet\OneDrive\Books\Book.epub" spellcheck="false">
+      <button type="button" class="browse" id="epubBrowse">Browse…</button>
+    </div>
+    <input type="file" id="epubfile" accept=".epub" hidden>
 
     <label for="reference">Reference image (style source)</label>
-    <input type="text" id="reference" placeholder="style.png — optional" spellcheck="false">
+    <div class="pathrow">
+      <input type="text" id="reference" placeholder="style.png — optional" spellcheck="false">
+      <button type="button" class="browse" id="refBrowse">Browse…</button>
+    </div>
+    <input type="file" id="reffile" accept="image/*" hidden>
 
     <label for="style">…or style text</label>
     <textarea id="style" placeholder="Optional: describe the art style directly (skips image analysis)"></textarea>
@@ -105,10 +139,7 @@
     <div class="row">
       <div>
         <label for="pages">Pages per image</label>
-        <select id="pages">
-          <option value="3" selected>3</option>
-          <option value="4">4</option>
-        </select>
+        <input type="number" id="pages" value="3" min="1" step="1">
       </div>
       <div>
         <label for="limit">Limit chunks</label>
@@ -125,14 +156,16 @@
       <summary>Advanced</summary>
       <label for="llmurl">LLM URL</label>
       <input type="text" id="llmurl" value="http://127.0.0.1:9931" spellcheck="false">
-      <label for="model">Model id</label>
-      <input type="text" id="model" placeholder="(server default)">
+      <label for="model">Model</label>
+      <select id="model"></select>
       <label for="comfy">ComfyUI host</label>
       <input type="text" id="comfy" value="http://127.0.0.1:8188" spellcheck="false">
       <label for="wpp">Words per page</label>
       <input type="number" id="wpp" value="275">
       <label for="excerpt">Excerpt chars to LLM</label>
       <input type="number" id="excerpt" value="2500">
+      <label for="outdir">Output directory</label>
+      <input type="text" id="outdir" placeholder="(default: next to the EPUB)" spellcheck="false">
     </details>
 
     <button class="run" id="run" onclick="startRun()">Generate</button>
@@ -142,6 +175,28 @@
       <div class="bar"><div id="barfill"></div></div>
     </div>
   </section>
+
+  <section class="card">
+    <div class="entshdr">
+      <h2>Reference sheets</h2>
+      <div style="display:flex; gap:8px">
+        <button type="button" class="browse" id="entAdd">+ Add</button>
+        <button type="button" class="browse" id="entDetect">Detect from book</button>
+      </div>
+    </div>
+    <p class="hint">Named characters, locations or items whose look must stay
+      consistent. Upload your own sheet image per entity, or tick
+      “generate missing sheets” below to have ComfyUI draft them. Descriptions
+      are woven into every prompt; a chunk whose text mentions an entity uses
+      that entity’s sheet as its ComfyUI reference.</p>
+    <div class="checks" style="margin-top:10px">
+      <label><input type="checkbox" id="gensheets" checked>
+        Generate sheets for entities without an image</label>
+    </div>
+    <div id="ents"></div>
+    <input type="file" id="entfile" accept="image/*" hidden>
+  </section>
+  </div>
 
   <section>
     <div id="empty">Fill in an EPUB path and press Generate.</div>
@@ -154,6 +209,136 @@
 let currentJob = null, pollTimer = null;
 
 function $(id) { return document.getElementById(id); }
+
+// File-dialog pickers: upload the bytes to the server (all local), then
+// fill the text box with the saved path so the rest of the flow is unchanged.
+async function pickFile(input, targetId) {
+  const f = input.files && input.files[0];
+  if (!f) return;
+  const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name),
+                        { method: 'POST', body: f });
+  const j = await r.json();
+  if (j.path) $(targetId).value = j.path;
+  input.value = '';
+}
+$('epubBrowse').addEventListener('click', () => $('epubfile').click());
+$('epubfile').addEventListener('change', e => pickFile(e.target, 'epub'));
+$('refBrowse').addEventListener('click', () => $('reffile').click());
+$('reffile').addEventListener('change', e => pickFile(e.target, 'reference'));
+
+// Model dropdown: list what the OpenAI-compatible server has (llama-swap).
+async function loadModels() {
+  const sel = $('model');
+  const prev = sel.value;
+  sel.innerHTML = '<option value="">(server default — auto-detected)</option>';
+  try {
+    const r = await fetch('/api/models?url=' + encodeURIComponent($('llmurl').value.trim()));
+    const j = await r.json();
+    for (const m of (j.models || [])) {
+      const opt = document.createElement('option');
+      opt.value = m; opt.textContent = m;
+      sel.appendChild(opt);
+    }
+    if (prev && [...sel.options].some(o => o.value === prev)) sel.value = prev;
+  } catch (e) { /* leave just the default option */ }
+}
+$('llmurl').addEventListener('change', loadModels);
+loadModels();
+
+// -- Reference sheets (entities) ------------------------------------------
+let entUploadTarget = null;
+
+function entRow(e) {
+  e = e || {};
+  const div = document.createElement('div');
+  div.className = 'ent';
+  div.innerHTML =
+    '<div class="enthead">' +
+      '<input type="text" class="entname" placeholder="Name" spellcheck="false">' +
+      '<select class="entkind">' +
+        '<option value="character">character</option>' +
+        '<option value="location">location</option>' +
+        '<option value="item">item</option>' +
+      '</select>' +
+      '<button type="button" class="browse entimg" title="Upload a reference sheet image">Image</button>' +
+      '<button type="button" class="entdel" title="Remove">✕</button>' +
+    '</div>' +
+    '<textarea class="entdesc" rows="2" placeholder="Visual description (age, hair, eyes, clothing, features…)"></textarea>' +
+    '<img class="entthumb" hidden alt="">';
+  div.querySelector('.entname').value = e.name || '';
+  div.querySelector('.entkind').value = e.kind || 'character';
+  div.querySelector('.entdesc').value = e.description || '';
+  if (e.image) {
+    const img = div.querySelector('.entthumb');
+    img.src = '/api/file?path=' + encodeURIComponent(e.image);
+    img.hidden = false;
+    div.dataset.image = e.image;
+  }
+  div.querySelector('.entdel').addEventListener('click', () => div.remove());
+  div.querySelector('.entimg').addEventListener('click', () => {
+    entUploadTarget = div;
+    $('entfile').click();
+  });
+  $('ents').appendChild(div);
+}
+
+$('entfile').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f || !entUploadTarget) return;
+  const r = await fetch('/api/upload?name=' + encodeURIComponent(f.name),
+                        { method: 'POST', body: f });
+  const j = await r.json();
+  if (j.path && entUploadTarget) {
+    entUploadTarget.dataset.image = j.path;
+    const img = entUploadTarget.querySelector('.entthumb');
+    img.src = '/api/file?path=' + encodeURIComponent(j.path);
+    img.hidden = false;
+  }
+  e.target.value = '';
+});
+
+$('entAdd').addEventListener('click', () => entRow());
+
+$('entDetect').addEventListener('click', async () => {
+  const epub = $('epub').value.trim();
+  if (!epub) { $('epub').focus(); return; }
+  const btn = $('entDetect');
+  btn.disabled = true; btn.textContent = 'Detecting…';
+  try {
+    const r = await fetch('/api/detect', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        epub,
+        llm_url: $('llmurl').value.trim(),
+        model: $('model').value || null,
+      })
+    });
+    const j = await r.json();
+    if (j.error) { alert('Detect failed: ' + j.error); return; }
+    $('ents').innerHTML = '';
+    for (const e of (j.entities || [])) entRow(e);
+    if (!(j.entities || []).length) alert('The LLM found no entities in the sample.');
+  } catch (err) {
+    alert('Detect failed: ' + err);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Detect from book';
+  }
+});
+
+function collectEntities() {
+  const out = [];
+  document.querySelectorAll('#ents .ent').forEach(div => {
+    const name = div.querySelector('.entname').value.trim();
+    if (!name) return;
+    out.push({
+      name,
+      kind: div.querySelector('.entkind').value,
+      description: div.querySelector('.entdesc').value.trim(),
+      image: div.dataset.image || null,
+    });
+  });
+  return out;
+}
 
 async function startRun() {
   const epub = $('epub').value.trim();
@@ -171,6 +356,9 @@ async function startRun() {
     model: $('model').value.trim(),
     comfy_host: $('comfy').value.trim(),
     excerpt_chars: parseInt($('excerpt').value, 10) || 2500,
+    out: $('outdir').value.trim() || null,
+    entities: collectEntities(),
+    generate_sheets: $('gensheets').checked,
   };
   $('run').disabled = true;
   $('results').style.display = 'none';

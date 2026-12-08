@@ -8,6 +8,7 @@ No empty quality boosters ("8K", "masterpiece").
 
 from __future__ import annotations
 
+import json
 import re
 
 from . import llm
@@ -36,6 +37,8 @@ lighting, palette and mood.
 add no text.
 - Name recurring characters concretely by appearance when the excerpt gives \
 clues; never invent proper nouns not in the excerpt.
+- If a NAMED SUBJECTS block is given, describe each listed subject exactly \
+according to its sheet — same face, build and clothing in every image.
 - No empty quality boosters ("8K", "masterpiece", "trending").
 - No meta language ("this image shows", "a prompt for").
 - If a STYLE block is given, its style applies to the image; weave it in \
@@ -56,6 +59,112 @@ def describe_style(base_url: str, reference_image: str, *,
                     temperature=0.3, max_tokens=400)
 
 
+def _mentions(name: str, text: str) -> bool:
+    """Case-insensitive whole-word-ish search for an entity name."""
+    name = name.strip()
+    if not name or not text:
+        return False
+    return re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.I) is not None
+
+
+def mention_primary(text: str, entities: list[dict] | None) -> dict | None:
+    """The entity whose name appears in `text` (longest name wins) — used to
+    pick which reference sheet guides a chunk's image."""
+    best = None
+    for e in entities or []:
+        if _mentions(e.get("name") or "", text):
+            if best is None or len(e["name"].strip()) > len(best["name"].strip()):
+                best = e
+    return best
+
+
+ENTITIES_SYSTEM = """\
+You are an illustrator's assistant. You are given chapter titles and text \
+openings from a book. List the recurring named entities that should have \
+reference sheets for illustration consistency: main characters first, then \
+important locations and items. For each entity give:
+- "name": the name as it appears in the text
+- "kind": "character", "location" or "item"
+- "description": 2-3 sentences of concrete VISUAL detail inferable from the \
+text (age, build, hair, eyes, clothing, distinguishing features; for places: \
+layout, materials, light, scale; for items: shape, material, colour, wear). \
+Use "" when the text gives no visual clues.
+Return ONLY a JSON array — no prose, no code fences.\
+"""
+
+
+def detect_entities(base_url: str, sample_text: str, *,
+                    model: str | None = None, timeout: int = 600) -> list[dict]:
+    """Ask the LLM to propose reference-sheet entities from book text."""
+    out = llm.chat(base_url, [
+        {"role": "system", "content": ENTITIES_SYSTEM},
+        {"role": "user", "content": sample_text},
+    ], model=model, timeout=timeout, temperature=0.2, max_tokens=2500)
+    return _parse_entities_json(out)
+
+
+def _entity_from(it) -> dict | None:
+    if isinstance(it, dict) and str(it.get("name") or "").strip():
+        return {
+            "name": str(it["name"]).strip(),
+            "kind": it.get("kind") or "character",
+            "description": str(it.get("description") or "").strip(),
+            "image": None,
+        }
+    return None
+
+
+def _parse_entities_json(text: str) -> list[dict]:
+    text = re.sub(r"```[a-zA-Z]*", "", text)
+    m = re.search(r"\[.*\]", text, re.S)
+    if m:
+        try:
+            data = json.loads(m.group(0))
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, list):
+            out = [e for e in (_entity_from(it) for it in data) if e]
+            if out:
+                return out
+    # salvage: parse each {...} object on its own (tolerates a truncated tail)
+    out = []
+    for om in re.finditer(r"\{[^{}]*\}", text):
+        try:
+            e = _entity_from(json.loads(om.group(0)))
+        except json.JSONDecodeError:
+            continue
+        if e:
+            out.append(e)
+    return out
+
+
+def sheet_prompt(name: str, kind: str, description: str | None,
+                 style: str | None) -> str:
+    """Prompt for generating a reference sheet image (t2i) for an entity."""
+    base = (description or "").strip()
+    if kind == "location":
+        what = (f'Reference sheet for the location "{name}"'
+                + (f": {base}" if base else "")
+                + ". One detailed concept illustration showing the place's "
+                "layout, materials, lighting and scale, from a typical viewpoint.")
+    elif kind == "item":
+        what = (f'Reference sheet for the object "{name}"'
+                + (f": {base}" if base else "")
+                + ". One detailed illustration of the object on a plain "
+                "background, shown from two or three angles, revealing shape, "
+                "material, colour and wear.")
+    else:
+        what = (f'Character reference sheet for "{name}"'
+                + (f": {base}" if base else "")
+                + ". Multiple views of the SAME person arranged on one sheet "
+                "— front view, three-quarter view, side profile and a facial "
+                "close-up — with consistent outfit and proportions, on a plain "
+                "neutral background.")
+    if style:
+        what += f" Style: {style}"
+    return what
+
+
 def heuristic_prompt(chunk: Chunk, style: str | None) -> str:
     """No-LLM fallback: first substantive sentences of the chunk."""
     sents = re.split(r"(?<=[.!?…])\s+", chunk.text)
@@ -67,7 +176,8 @@ def heuristic_prompt(chunk: Chunk, style: str | None) -> str:
 
 def build_prompt(base_url: str, chunk: Chunk, book_title: str,
                  style: str | None, *, model: str | None = None,
-                 excerpt_chars: int = 2500, timeout: int = 600) -> str:
+                 excerpt_chars: int = 2500, timeout: int = 600,
+                 entities: list[dict] | None = None) -> str:
     excerpt = chunk.text[:excerpt_chars]
     if len(chunk.text) > excerpt_chars:
         excerpt += " […]"
@@ -78,6 +188,13 @@ def build_prompt(base_url: str, chunk: Chunk, book_title: str,
     )
     if style:
         user += f"\nSTYLE (apply to the image):\n{style}\n"
+    mentioned = [e for e in (entities or [])
+                 if _mentions(e.get("name") or "", excerpt)
+                 and (e.get("description") or "").strip()]
+    if mentioned:
+        user += "\nNAMED SUBJECTS IN THIS EXCERPT (keep appearances consistent):\n"
+        for e in mentioned:
+            user += f"- {e['name'].strip()}: {e['description'].strip()}\n"
     user += f"\nEXCERPT:\n{excerpt}"
     messages = [
         {"role": "system", "content": PROMPT_SYSTEM},

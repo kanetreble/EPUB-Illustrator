@@ -20,6 +20,7 @@ import argparse
 import itertools
 import json
 import mimetypes
+import re
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,11 +32,17 @@ from epub_illustrator.epub import read_book
 from epub_illustrator.llm import LLMError
 
 HERE = Path(__file__).resolve().parent
+UPLOAD_DIR = HERE / "uploads"  # files picked via the browser's file dialog
 
 JOBS: dict[int, dict] = {}
 JOBS_LOCK = threading.Lock()
 RUN_LOCK = threading.Lock()  # one run at a time (shared LLM + ComfyUI)
 _ids = itertools.count(1)
+
+
+def _slug(name: str) -> str:
+    s = re.sub(r"[^\w\- ]", "", name).strip().lower().replace(" ", "_")
+    return s or "entity"
 
 
 def _new_job() -> dict:
@@ -118,6 +125,43 @@ def _run(job: dict, s: dict) -> None:
     elif reference and not use_llm:
         _log(job, "warning: reference given but --no-llm; style not analyzed")
 
+    # 3b. entity reference sheets (characters / locations / items)
+    entities = [e for e in (s.get("entities") or [])
+                if isinstance(e, dict) and (e.get("name") or "").strip()]
+    comfy = (s.get("comfy_host") or "").strip() or "http://127.0.0.1:8188"
+    runner_dir = Path(s["runner_dir"]) if s.get("runner_dir") else None
+    if entities:
+        _log(job, "entities: " + ", ".join(e["name"].strip() for e in entities))
+        missing = [e for e in entities if not e.get("image")]
+        if missing and s.get("generate_sheets", True):
+            if not generate.comfy_up(comfy):
+                _log(job, f"ComfyUI not reachable at {comfy}; "
+                          f"sheets not generated (descriptions only)")
+            else:
+                sheets_dir = out_dir / "sheets"
+                sheets_dir.mkdir(exist_ok=True)
+                for e in missing:
+                    sheet = sheets_dir / (_slug(e["name"]) + ".png")
+                    if sheet.exists():  # cached from an earlier run
+                        e["image"] = str(sheet)
+                        continue
+                    with JOBS_LOCK:
+                        job["phase"] = f"sheet: {e['name']}"
+                    _log(job, f"generating reference sheet for "
+                              f"{e['name'].strip()} ...")
+                    res = generate.render(
+                        prompts.sheet_prompt(e["name"], e.get("kind") or
+                                             "character", e.get("description"),
+                                             style),
+                        sheets_dir, _slug(e["name"]), reference=None,
+                        host=comfy, runner_dir=runner_dir)
+                    if res and res.get("file"):
+                        e["image"] = res["file"]
+                        _log(job, f"  sheet: {res['file']}")
+                    else:
+                        _log(job, f"  sheet issue: {(res or {}).get('status')} "
+                                  f"{((res or {}).get('error') or '')[:120]}")
+
     # 4. prompts
     for i, ch in enumerate(chunks, 1):
         with JOBS_LOCK:
@@ -126,7 +170,8 @@ def _run(job: dict, s: dict) -> None:
             try:
                 prompt = prompts.build_prompt(
                     llm_url, ch, book.title, style, model=model,
-                    excerpt_chars=int(s.get("excerpt_chars") or 2500))
+                    excerpt_chars=int(s.get("excerpt_chars") or 2500),
+                    entities=entities)
             except LLMError as e:
                 _log(job, f"[{i}/{len(chunks)}] LLM error ({e}); heuristic fallback")
                 prompt = prompts.heuristic_prompt(ch, style)
@@ -137,24 +182,28 @@ def _run(job: dict, s: dict) -> None:
         item = {"id": i, "chapter": ch.chapter,
                 "pages": [ch.page_start, ch.page_end],
                 "word_count": ch.word_count, "prompt": prompt, "image": None}
+        # an entity sheet mentioned in this chunk guides its render
+        primary = prompts.mention_primary(ch.text, entities) if entities else None
+        if primary and primary.get("image"):
+            item["ref"] = primary["image"]
         with JOBS_LOCK:
             job["results"].append(item)
 
     # 5. optional rendering
     if s.get("generate"):
-        comfy = (s.get("comfy_host") or "").strip() or "http://127.0.0.1:8188"
         if not generate.comfy_up(comfy):
             _log(job, f"ComfyUI not reachable at {comfy}; skipping renders")
         else:
             images_dir = out_dir / "images"
-            runner_dir = Path(s["runner_dir"]) if s.get("runner_dir") else None
             for r in list(job["results"]):
                 with JOBS_LOCK:
                     job["phase"] = f"rendering image {r['id']}"
-                _log(job, f"rendering image {r['id']} ...")
+                ref = r.get("ref") or reference
+                _log(job, f"rendering image {r['id']} ..." +
+                     (f" (ref: {Path(ref).name})" if ref else ""))
                 res = generate.render(
                     r["prompt"], images_dir, f"chunk_{r['id']:03d}",
-                    reference=reference, host=comfy, runner_dir=runner_dir,
+                    reference=ref, host=comfy, runner_dir=runner_dir,
                     aspect=(s.get("aspect") or "").strip() or None,
                     megapixels=float(s["megapixels"]) if s.get("megapixels") else None)
                 if res and res.get("file"):
@@ -248,13 +297,36 @@ class Handler(BaseHTTPRequestHandler):
                 return
             ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
             self._send(200, f.read_bytes(), ctype)
+        elif u.path == "/api/models":
+            # proxy the OpenAI-compatible server's model list for the dropdown
+            q = parse_qs(u.query)
+            base = (q.get("url") or ["http://127.0.0.1:9931"])[0].rstrip("/")
+            import urllib.request
+            try:
+                with urllib.request.urlopen(base + "/v1/models", timeout=5) as r:
+                    data = json.loads(r.read().decode("utf-8"))
+                models = [m.get("id") for m in data.get("data", []) if m.get("id")]
+                self._send(200, {"models": models})
+            except Exception as e:
+                self._send(200, {"models": [], "error": str(e)})
         else:
             self._send(404, {"error": "not found"})
 
     # -- POST ----------------------------------------------------------
     def do_POST(self) -> None:
         u = urlparse(self.path)
-        if u.path == "/api/run":
+        if u.path == "/api/upload":
+            q = parse_qs(u.query)
+            name = Path((q.get("name") or ["upload.epub"])[0]).name
+            if not name:
+                name = "upload.epub"
+            length = int(self.headers.get("Content-Length") or 0)
+            data = self.rfile.read(length)
+            UPLOAD_DIR.mkdir(exist_ok=True)
+            dest = UPLOAD_DIR / name
+            dest.write_bytes(data)
+            self._send(200, {"path": str(dest), "bytes": len(data)})
+        elif u.path == "/api/run":
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 settings = json.loads(self.rfile.read(length) or b"{}")
@@ -268,6 +340,29 @@ class Handler(BaseHTTPRequestHandler):
             threading.Thread(target=run_job, args=(job, settings),
                              daemon=True).start()
             self._send(200, {"id": jid})
+        elif u.path == "/api/detect":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                s = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError as e:
+                self._send(400, {"error": f"bad JSON: {e}"})
+                return
+            epub_path = Path(s.get("epub") or "")
+            if not epub_path.is_file():
+                self._send(400, {"error": f"no such file: {epub_path}"})
+                return
+            try:
+                book = read_book(str(epub_path))
+                sample = "\n\n".join(
+                    f"== {c.title} ==\n{c.text[:1500]}"
+                    for c in book.chapters[:12])
+                ents = prompts.detect_entities(
+                    (s.get("llm_url") or "").strip() or "http://127.0.0.1:9931",
+                    sample[:30000],
+                    model=(s.get("model") or "").strip() or None)
+                self._send(200, {"entities": ents})
+            except LLMError as e:
+                self._send(200, {"entities": [], "error": str(e)})
         else:
             self._send(404, {"error": "not found"})
 

@@ -28,6 +28,9 @@ def build_parser() -> argparse.ArgumentParser:
         description="Generate Qwen 2.1 image prompts for every 3-4 pages of an EPUB.")
     p.add_argument("epub_file", help="path to the .epub file")
     p.add_argument("--reference", help="reference image defining the art style")
+    p.add_argument("--entities", help="JSON file: [{name, kind, description, "
+                                      "image}] reference sheets for named "
+                                      "characters/locations/items")
     p.add_argument("--style", help="art style text (skips reference-image analysis)")
     p.add_argument("--out", default=None,
                    help="output directory (default: <epub-stem>_illustration)")
@@ -65,6 +68,10 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = Path(args.out) if args.out else epub_path.with_suffix("").parent / \
         (epub_path.stem + "_illustration")
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    entities = None
+    if args.entities:
+        entities = json.loads(Path(args.entities).read_text(encoding="utf-8"))
 
     # 1. parse
     print(f"Reading {epub_path.name} ...")
@@ -107,7 +114,8 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 prompt = prompts.build_prompt(
                     args.llm_url, ch, book.title, style,
-                    model=args.model, excerpt_chars=args.excerpt_chars)
+                    model=args.model, excerpt_chars=args.excerpt_chars,
+                    entities=entities)
             except LLMError as e:
                 print(f"  [{i}/{len(chunks)}] LLM error ({e}); heuristic fallback")
                 prompt = prompts.heuristic_prompt(ch, style)
@@ -116,6 +124,11 @@ def main(argv: list[str] | None = None) -> int:
                 prompt = prompts.heuristic_prompt(ch, style)
         else:
             prompt = prompts.heuristic_prompt(ch, style)
+        ref = None
+        if entities:
+            primary = prompts.mention_primary(ch.text, entities)
+            if primary and primary.get("image"):
+                ref = primary["image"]
         results.append({
             "id": i,
             "chapter": ch.chapter,
@@ -123,6 +136,7 @@ def main(argv: list[str] | None = None) -> int:
             "word_count": ch.word_count,
             "prompt": prompt,
             "image": None,
+            "ref": ref,
         })
         print(f"  [{i}/{len(chunks)}] chunk '{ch.chapter}' pp.{ch.page_start}-"
               f"{ch.page_end}: {prompt[:100]}...")
@@ -138,7 +152,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  rendering image {r['id']} ...")
                 res = generate.render(
                     r["prompt"], images_dir, f"chunk_{r['id']:03d}",
-                    reference=args.reference, host=args.comfy_host,
+                    reference=r.get("ref") or args.reference,
+                    host=args.comfy_host,
                     runner_dir=runner_dir, aspect=args.aspect,
                     megapixels=args.megapixels)
                 if res and res.get("file"):

@@ -29,11 +29,17 @@ python webui.py            # http://127.0.0.1:8371  (add --open to launch a brow
 ```
 
 Stdlib-only server (`webui.py` + `webui.html`, no dependencies). Type the
-EPUB and reference-image **paths** into the form, press Generate, and watch
-progress live: log lines, a progress bar, and prompt cards with rendered
-images as they arrive. Runs serialize behind one lock, so the LLM/ComfyUI
-are never hit twice at once. Outputs land in the same `prompts.json` /
-`prompts.md` layout as the CLI.
+EPUB and reference-image **paths** into the form (or use the Browse buttons,
+which upload the file), press Generate, and watch progress live: log lines,
+a progress bar, and prompt cards with rendered images as they arrive. Runs
+serialize behind one lock, so the LLM/ComfyUI are never hit twice at once.
+Outputs land in the same `prompts.json` / `prompts.md` layout as the CLI.
+
+The **Reference sheets** panel adds named characters, locations or items
+whose look must stay consistent: upload your own sheet image per entity (or
+let ComfyUI draft missing ones), and "Detect from book" asks the LLM to
+propose entities. Descriptions are woven into every prompt; a chunk that
+mentions an entity uses that entity's sheet as its ComfyUI reference.
 
 ## Usage
 
@@ -72,6 +78,7 @@ In the output directory:
 | Flag | Default | Meaning |
 |---|---|---|
 | `--reference IMG` | – | reference image; its art style is extracted and applied to every prompt |
+| `--entities FILE.json` | – | reference sheets `[{name, kind, description, image}]`; mentioned entities are woven into prompts and pick the ComfyUI reference for their chunks |
 | `--style TEXT` | – | style description override (skips image analysis) |
 | `--out DIR` | `<stem>_illustration` | output directory |
 | `--pages-per-image N` | 3 | pages per illustration (N≥4 uses an N−1..N window) |
