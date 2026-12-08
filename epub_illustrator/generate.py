@@ -75,6 +75,12 @@ def render(prompt: str, out_dir: Path, prefix: str, *,
         cmd = [sys.executable, str(edit_runner), "--prompt-file", prompt_file,
                "--ref", reference, "--out", str(out_dir), "--prefix", prefix,
                "--host", host]
+        if aspect:
+            # edit runner wants a plain A:B ratio, not the ResolutionSelector
+            # vocabulary ("16:9 (Widescreen)" -> "16:9")
+            cmd += ["--aspect", aspect.split(" (")[0]]
+        if megapixels:
+            cmd += ["--megapixels", str(megapixels)]
     elif t2i_runner.exists():
         cmd = [sys.executable, str(t2i_runner), prompt,
                "--out", str(out_dir), "--host", host]
