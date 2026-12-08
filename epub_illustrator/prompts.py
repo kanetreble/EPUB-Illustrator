@@ -39,6 +39,8 @@ add no text.
 clues; never invent proper nouns not in the excerpt.
 - If a NAMED SUBJECTS block is given, describe each listed subject exactly \
 according to its sheet — same face, build and clothing in every image.
+- If reference sheet images are attached, describe each attached subject \
+exactly as drawn in its sheet (hair, eyes, clothing, build, props).
 - No empty quality boosters ("8K", "masterpiece", "trending").
 - No meta language ("this image shows", "a prompt for").
 - If a STYLE block is given, its style applies to the image; weave it in \
@@ -181,6 +183,8 @@ def build_prompt(base_url: str, chunk: Chunk, book_title: str,
     excerpt = chunk.text[:excerpt_chars]
     if len(chunk.text) > excerpt_chars:
         excerpt += " […]"
+    mentioned = [e for e in (entities or [])
+                 if _mentions(e.get("name") or "", excerpt)]
     user = (
         f"BOOK: {book_title}\n"
         f"CHAPTER: {chunk.chapter}\n"
@@ -188,17 +192,29 @@ def build_prompt(base_url: str, chunk: Chunk, book_title: str,
     )
     if style:
         user += f"\nSTYLE (apply to the image):\n{style}\n"
-    mentioned = [e for e in (entities or [])
-                 if _mentions(e.get("name") or "", excerpt)
-                 and (e.get("description") or "").strip()]
-    if mentioned:
+    with_desc = [e for e in mentioned if (e.get("description") or "").strip()]
+    if with_desc:
         user += "\nNAMED SUBJECTS IN THIS EXCERPT (keep appearances consistent):\n"
-        for e in mentioned:
+        for e in with_desc:
             user += f"- {e['name'].strip()}: {e['description'].strip()}\n"
     user += f"\nEXCERPT:\n{excerpt}"
+    # Attach the drawn reference sheets so the prompt matches the render:
+    # the writer LLM sees the same character art ComfyUI will be given.
+    sheets = [e for e in mentioned if e.get("image")][:2]
+    content: object = user
+    if sheets:
+        parts = []
+        for e in sheets:
+            parts.append({"type": "image_url",
+                          "image_url": {"url": llm._data_url(e["image"])}})
+            parts.append({"type": "text",
+                          "text": f"Reference sheet for {e['name'].strip()} "
+                                  f"(describe this subject exactly as drawn):"})
+        parts.append({"type": "text", "text": user})
+        content = parts
     messages = [
         {"role": "system", "content": PROMPT_SYSTEM},
-        {"role": "user", "content": user},
+        {"role": "user", "content": content},
     ]
     out = llm.chat(base_url, messages, model=model, timeout=timeout,
                    temperature=0.6, max_tokens=700)

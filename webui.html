@@ -185,10 +185,12 @@
       </div>
     </div>
     <p class="hint">Named characters, locations or items whose look must stay
-      consistent. Upload your own sheet image per entity, or tick
-      “generate missing sheets” below to have ComfyUI draft them. Descriptions
-      are woven into every prompt; a chunk whose text mentions an entity uses
-      that entity’s sheet as its ComfyUI reference.</p>
+      consistent. Upload your own sheet image per entity (or tick
+      “generate missing sheets” to have ComfyUI draft them). If this panel is
+      empty at Generate time, the run detects entities from the book
+      automatically. Descriptions — and the drawn sheets themselves — are fed
+      to the prompt writer, and a chunk that mentions an entity uses that
+      entity’s sheet as its ComfyUI reference.</p>
     <div class="checks" style="margin-top:10px">
       <label><input type="checkbox" id="gensheets" checked>
         Generate sheets for entities without an image</label>

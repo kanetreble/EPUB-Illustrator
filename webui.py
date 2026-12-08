@@ -125,9 +125,28 @@ def _run(job: dict, s: dict) -> None:
     elif reference and not use_llm:
         _log(job, "warning: reference given but --no-llm; style not analyzed")
 
-    # 3b. entity reference sheets (characters / locations / items)
+    # 3a. entity list: use what the UI sent, else detect from the book so
+    # the run always knows which references it needs BEFORE writing prompts
     entities = [e for e in (s.get("entities") or [])
                 if isinstance(e, dict) and (e.get("name") or "").strip()]
+    if not entities and use_llm:
+        with JOBS_LOCK:
+            job["phase"] = "detecting entities"
+        _log(job, "no entities given; detecting from book ...")
+        try:
+            sample = "\n\n".join(f"== {c.title} ==\n{c.text[:1500]}"
+                                 for c in book.chapters[:12])
+            entities = prompts.detect_entities(llm_url, sample[:30000],
+                                               model=model)
+            if entities:
+                _log(job, "detected: " +
+                     ", ".join(e["name"] for e in entities))
+            else:
+                _log(job, "detected: (none)")
+        except LLMError as e:
+            _log(job, f"entity detection failed ({e}); continuing without")
+
+    # 3b. entity reference sheets (characters / locations / items)
     comfy = (s.get("comfy_host") or "").strip() or "http://127.0.0.1:8188"
     runner_dir = Path(s["runner_dir"]) if s.get("runner_dir") else None
     if entities:
