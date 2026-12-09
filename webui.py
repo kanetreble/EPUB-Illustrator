@@ -37,6 +37,7 @@ UPLOAD_DIR = HERE / "uploads"  # files picked via the browser's file dialog
 JOBS: dict[int, dict] = {}
 JOBS_LOCK = threading.Lock()
 RUN_LOCK = threading.Lock()  # one run at a time (shared LLM + ComfyUI)
+REVIEW: dict[int, threading.Event] = {}  # jid -> pause event (sheet review)
 _ids = itertools.count(1)
 
 
@@ -47,7 +48,8 @@ def _slug(name: str) -> str:
 
 def _new_job() -> dict:
     return {"state": "queued", "phase": None, "log": [], "total": None,
-            "results": [], "meta": None, "error": None, "out_dir": None}
+            "results": [], "meta": None, "error": None, "out_dir": None,
+            "entities": None}
 
 
 def _log(job: dict, msg: str) -> None:
@@ -61,8 +63,10 @@ def run_job(job: dict, settings: dict) -> None:
         with RUN_LOCK:
             _run(job, settings)
         with JOBS_LOCK:
-            job["state"] = "done"
-            job["phase"] = None
+            # a cancelled-at-review run keeps its state
+            if job["state"] == "running":
+                job["state"] = "done"
+                job["phase"] = None
     except Exception as e:  # surface everything in the UI
         with JOBS_LOCK:
             job["state"] = "error"
@@ -149,6 +153,7 @@ def _run(job: dict, s: dict) -> None:
     # 3b. entity reference sheets (characters / locations / items)
     comfy = (s.get("comfy_host") or "").strip() or "http://127.0.0.1:8188"
     runner_dir = Path(s["runner_dir"]) if s.get("runner_dir") else None
+    generated_any = False
     if entities:
         _log(job, "entities: " + ", ".join(e["name"].strip() for e in entities))
         missing = [e for e in entities if not e.get("image")]
@@ -162,7 +167,8 @@ def _run(job: dict, s: dict) -> None:
                 for e in missing:
                     sheet = sheets_dir / (_slug(e["name"]) + ".png")
                     if sheet.exists():  # cached from an earlier run
-                        e["image"] = str(sheet)
+                        with JOBS_LOCK:
+                            e["image"] = str(sheet)
                         continue
                     with JOBS_LOCK:
                         job["phase"] = f"sheet: {e['name']}"
@@ -175,11 +181,39 @@ def _run(job: dict, s: dict) -> None:
                         sheets_dir, _slug(e["name"]), reference=None,
                         host=comfy, runner_dir=runner_dir)
                     if res and res.get("file"):
-                        e["image"] = res["file"]
+                        with JOBS_LOCK:
+                            e["image"] = res["file"]
+                        generated_any = True
                         _log(job, f"  sheet: {res['file']}")
                     else:
                         _log(job, f"  sheet issue: {(res or {}).get('status')} "
                                   f"{((res or {}).get('error') or '')[:120]}")
+
+    # expose entities (+ render context) for the review UI / regeneration
+    with JOBS_LOCK:
+        job["entities"] = entities
+        job["_ctx"] = {"style": style, "comfy": comfy,
+                       "runner_dir": str(runner_dir) if runner_dir else None}
+
+    # pause for review when THIS run generated sheets: the user confirms
+    # (or regenerates individual sheets) before prompts/renders proceed
+    if generated_any:
+        ev = threading.Event()
+        REVIEW[job["id"]] = ev
+        with JOBS_LOCK:
+            job["state"] = "review"
+            job["phase"] = "sheets ready — review below"
+        _log(job, "paused for sheet review (confirm or cancel in the UI)")
+        ev.wait(timeout=3600)  # a forgotten review auto-continues after 1h
+        REVIEW.pop(job["id"], None)
+        with JOBS_LOCK:
+            confirmed = job.get("_confirmed", True)  # timeout -> continue
+            job["state"] = "running" if confirmed else "cancelled"
+            job["phase"] = None
+        if not confirmed:
+            _log(job, "cancelled at review")
+            return
+        _log(job, "confirmed — writing prompts and rendering")
 
     # 4. prompts
     for i, ch in enumerate(chunks, 1):
@@ -306,7 +340,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, {"error": f"no such job: {jid}"})
                 return
             with JOBS_LOCK:
-                self._send(200, json.loads(json.dumps(job)))
+                snap = {k: v for k, v in job.items() if not k.startswith("_")}
+            self._send(200, json.loads(json.dumps(snap)))
         elif u.path == "/api/file":
             q = parse_qs(u.query)
             p = (q.get("path") or [""])[0]
@@ -354,6 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             jid = next(_ids)
             job = _new_job()
+            job["id"] = jid
             with JOBS_LOCK:
                 JOBS[jid] = job
             threading.Thread(target=run_job, args=(job, settings),
@@ -382,6 +418,70 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"entities": ents})
             except LLMError as e:
                 self._send(200, {"entities": [], "error": str(e)})
+
+        elif u.path in ("/api/confirm", "/api/cancel"):
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                s = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError as e:
+                self._send(400, {"error": f"bad JSON: {e}"})
+                return
+            jid = int(s.get("job") or -1)
+            job = JOBS.get(jid)
+            if job is None:
+                self._send(404, {"error": f"unknown job {jid}"})
+                return
+            confirmed = u.path == "/api/confirm"
+            with JOBS_LOCK:
+                job["_confirmed"] = confirmed
+            ev = REVIEW.get(jid)
+            if ev:
+                ev.set()
+            self._send(200, {"ok": True, "confirmed": confirmed})
+
+        elif u.path == "/api/regen_sheet":
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                s = json.loads(self.rfile.read(length) or b"{}")
+            except json.JSONDecodeError as e:
+                self._send(400, {"error": f"bad JSON: {e}"})
+                return
+            job = JOBS.get(int(s.get("job") or -1))
+            name = (s.get("name") or "").strip()
+            ent = None
+            if job:
+                with JOBS_LOCK:
+                    ent = next((e for e in job.get("entities") or []
+                                if (e.get("name") or "").strip() == name),
+                               None)
+            if ent is None:
+                self._send(404, {"error": f"no entity {name!r} in that job"})
+                return
+            ctx = (job.get("_ctx") or {}) if job else {}
+            out_dir = job.get("out_dir") if job else None
+            if not out_dir:
+                self._send(500, {"error": "job has no out_dir"})
+                return
+            sheets_dir = Path(out_dir) / "sheets"
+            sheets_dir.mkdir(parents=True, exist_ok=True)
+            # fresh render (new seed); the job thread is parked at the pause,
+            # so ComfyUI is free to use
+            res = generate.render(
+                prompts.sheet_prompt(name, ent.get("kind") or "character",
+                                     ent.get("description"), ctx.get("style")),
+                sheets_dir, _slug(name), reference=None,
+                host=ctx.get("comfy") or "http://127.0.0.1:8188",
+                runner_dir=Path(ctx["runner_dir"]) if ctx.get("runner_dir")
+                else None)
+            if res and res.get("file"):
+                with JOBS_LOCK:
+                    ent["image"] = res["file"]
+                self._send(200, {"image": res["file"]})
+            else:
+                self._send(200, {"image": None,
+                                 "error": (res or {}).get("error")
+                                 or (res or {}).get("status") or "failed"})
+
         else:
             self._send(404, {"error": "not found"})
 

@@ -63,6 +63,18 @@
   .ent textarea { margin-top: 8px; min-height: 44px; }
   .entthumb { max-width: 120px; margin-top: 8px; border-radius: 6px;
               border: 1px solid var(--border); display: block; }
+  .revcard { display: flex; gap: 12px; align-items: flex-start;
+             border: 1px solid var(--border); border-radius: 8px;
+             padding: 10px; margin-top: 10px; background: var(--panel2); }
+  .revthumb { width: 110px; border-radius: 6px; border: 1px solid var(--border);
+              flex-shrink: 0; }
+  .revmeta { flex: 1; min-width: 0; }
+  .revmeta p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
+  .revkind { color: var(--accent2); font-size: 12px; border: 1px solid var(--border);
+             border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+  #review h2 { font-size: 15px; margin: 0 0 4px; color: var(--muted);
+               font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  #reviewGrid { max-height: 60vh; overflow-y: auto; }
   .checks { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
   .checks label { display: flex; align-items: center; gap: 6px;
                   margin: 0; color: var(--text); font-size: 14px; cursor: pointer; }
@@ -215,16 +227,24 @@
   </div>
 
   <section>
-    <div id="empty">Fill in an EPUB path and press Generate.</div>
-    <div id="results" style="display:none"></div>
-    <div id="log" style="display:none"></div>
+    <div class="empty" id="empty">Fill in the form and press <b>Generate</b>. The run detects entities, generates reference sheets, then pauses for your review before writing prompts and rendering.</div>
+    <div id="review" style="display:none">
+      <h2>Reference sheets — review</h2>
+      <div id="reviewGrid"></div>
+      <div style="display:flex; gap:10px; margin-top:14px; align-items:center">
+        <button class="run" id="confirmBtn" style="margin-top:0; flex:1">Confirm &amp; run illustrations</button>
+        <button class="browse" id="cancelBtn" style="padding:10px 16px">Cancel run</button>
+      </div>
+    </div>
+    <div id="results"></div>
+    <div id="log"></div>
   </section>
 </main>
 
 <script>
-let currentJob = null, pollTimer = null;
-
+let currentJob = null, lastState = null;
 function $(id) { return document.getElementById(id); }
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
 // File-dialog pickers: upload the bytes to the server (all local), then
 // fill the text box with the saved path so the rest of the flow is unchanged.
@@ -379,6 +399,7 @@ async function startRun() {
     megapixels: parseFloat($('mp').value) || null,
   };
   $('run').disabled = true;
+  $('review').style.display = 'none';
   $('results').style.display = 'none';
   $('results').innerHTML = '';
   $('log').style.display = 'none';
@@ -395,7 +416,7 @@ async function startRun() {
     });
     const j = await r.json();
     currentJob = j.id;
-    poll();
+    pollLoop();
   } catch (e) {
     setPhase('request failed: ' + e, -1);
     $('run').disabled = false;
@@ -407,19 +428,32 @@ function setPhase(text, pct) {
   if (pct >= 0) $('barfill').style.width = pct + '%';
 }
 
-async function poll() {
-  if (currentJob == null) return;
+async function pollOnce() {
+  if (currentJob == null) return null;
   try {
     const r = await fetch('/api/job?id=' + currentJob);
     const job = await r.json();
+    lastState = job.state;
     renderJob(job);
-    if (job.state === 'queued' || job.state === 'running') {
-      pollTimer = setTimeout(poll, 900);
-    } else {
-      $('run').disabled = false;
-    }
+    return job;
   } catch (e) {
-    pollTimer = setTimeout(poll, 2000);
+    return null;  // server busy/blipped — retry on next tick
+  }
+}
+
+async function pollLoop() {
+  if (pollLoop.busy) return;
+  pollLoop.busy = true;
+  try {
+    while (currentJob != null) {
+      const job = await pollOnce();
+      if (!job) { await sleep(2000); continue; }
+      if (job.state !== 'queued' && job.state !== 'running') break;
+      await sleep(900);
+    }
+  } finally {
+    pollLoop.busy = false;
+    if (lastState !== 'review') $('run').disabled = false;
   }
 }
 
@@ -439,6 +473,16 @@ function renderJob(job) {
     if (job.phase) setPhase('<b>' + esc(job.phase) + '</b>' +
       (total ? ' (' + done + '/' + total + ')' : ''), pct);
     else setPhase('working…', pct);
+  } else if (job.state === 'review') {
+    $('status').className = '';
+    setPhase('<b>review</b> — check the sheets, then confirm or cancel', 95);
+    $('run').disabled = true;
+    showReview(job);
+  } else if (job.state === 'cancelled') {
+    $('run').disabled = false;
+    $('review').style.display = 'none';
+    $('status').className = 'error';
+    setPhase('<b>cancelled</b> at review', 100);
   }
 
   // log
@@ -462,6 +506,97 @@ function renderJob(job) {
       '</div>').join('');
   }
 }
+
+// -- Sheet review pause ----------------------------------------------------
+// When a run GENERATES sheets it parks in state 'review': the gallery below
+// lets you regenerate individual sheets, then Confirm resumes prompts +
+// renders (or Cancel abandons the run).
+
+function showReview(job) {
+  $('empty').style.display = 'none';
+  $('results').style.display = 'none';
+  $('review').style.display = 'block';
+  const grid = $('reviewGrid');
+  const sig = (job.entities || [])
+    .map(e => e.name + '|' + (e.image || '')).join(';');
+  if (grid.dataset.sig === sig && grid.children.length) return;
+  grid.dataset.sig = sig;
+  grid.innerHTML = '';
+  for (const e of (job.entities || [])) {
+    const div = document.createElement('div');
+    div.className = 'revcard';
+    const img = document.createElement('img');
+    img.className = 'revthumb';
+    if (e.image) img.src = '/api/file?path=' + encodeURIComponent(e.image);
+    img.alt = e.name || '';
+    const meta = document.createElement('div');
+    meta.className = 'revmeta';
+    const head = document.createElement('div');
+    const b = document.createElement('b'); b.textContent = e.name || '(unnamed)';
+    const kind = document.createElement('span'); kind.className = 'revkind';
+    kind.textContent = e.kind || 'character';
+    head.append(b, document.createTextNode(' '), kind);
+    const desc = document.createElement('p');
+    desc.textContent = e.description || '(no description)';
+    meta.append(head, desc);
+    const btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'browse';
+    btn.style.cssText = 'margin:0; flex-shrink:0';
+    btn.textContent = 'Regenerate';
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Regenerating…';
+      try {
+        const r = await fetch('/api/regen_sheet', {method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({job: job.id, name: e.name})});
+        const j = await r.json();
+        if (j.image) {
+          img.src = '/api/file?path=' + encodeURIComponent(j.image) +
+                    '&t=' + Date.now();
+        } else if (j.error) {
+          alert('Regenerate failed: ' + j.error);
+        }
+      } catch (err) {
+        alert('Regenerate failed: ' + err);
+      }
+      btn.disabled = false; btn.textContent = 'Regenerate';
+    });
+    div.append(img, meta, btn);
+    grid.appendChild(div);
+  }
+}
+
+$('confirmBtn').addEventListener('click', async () => {
+  $('confirmBtn').disabled = true;
+  try {
+    await fetch('/api/confirm', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({job: currentJob})});
+    $('review').style.display = 'none';
+    // wait for the job to leave 'review', then resume live polling
+    for (let i = 0; i < 10 && lastState === 'review'; i++) {
+      await sleep(500);
+      await pollOnce();
+    }
+    pollLoop();
+  } finally {
+    $('confirmBtn').disabled = false;
+  }
+});
+$('cancelBtn').addEventListener('click', async () => {
+  $('cancelBtn').disabled = true;
+  try {
+    await fetch('/api/cancel', {method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({job: currentJob})});
+    for (let i = 0; i < 10 && lastState === 'review'; i++) {
+      await sleep(500);
+      await pollOnce();
+    }
+  } finally {
+    $('cancelBtn').disabled = false;
+  }
+});
 
 function esc(s) {
   return String(s).replace(/[&<>"']/g, c => ({
