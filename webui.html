@@ -67,7 +67,7 @@
              border: 1px solid var(--border); border-radius: 8px;
              padding: 10px; margin-top: 10px; background: var(--panel2); }
   .revthumb { width: 110px; border-radius: 6px; border: 1px solid var(--border);
-              flex-shrink: 0; }
+              flex-shrink: 0; cursor: zoom-in; }
   .revmeta { flex: 1; min-width: 0; }
   .revmeta p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
   .revkind { color: var(--accent2); font-size: 12px; border: 1px solid var(--border);
@@ -76,6 +76,22 @@
   #review h2 { font-size: 15px; margin: 0 0 4px; color: var(--muted);
                font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
   #reviewGrid { max-height: 60vh; overflow-y: auto; }
+  /* lightbox: click a sheet thumbnail to review it large */
+  #lightbox { position: fixed; inset: 0; background: rgba(8, 10, 14, .84);
+              display: flex; align-items: center; justify-content: center;
+              z-index: 50; padding: 30px; cursor: zoom-out; }
+  #lightboxBox { position: relative; max-width: 92vw; }
+  #lightboxImg { max-width: 92vw; max-height: 84vh; border-radius: 10px;
+                 border: 1px solid var(--border); display: block;
+                 background: var(--panel); }
+  #lightboxClose { position: absolute; top: -14px; right: -14px; width: 34px;
+                   height: 34px; padding: 0; border-radius: 50%;
+                   font-size: 15px; line-height: 1; cursor: pointer;
+                   background: var(--panel2); color: var(--text);
+                   border: 1px solid var(--border); }
+  #lightboxClose:hover { border-color: var(--accent); }
+  #lightboxCap { text-align: center; color: var(--muted); font-size: 13px;
+                 margin-top: 8px; }
   .checks { display: flex; gap: 16px; margin-top: 12px; flex-wrap: wrap; }
   .checks label { display: flex; align-items: center; gap: 6px;
                   margin: 0; color: var(--text); font-size: 14px; cursor: pointer; }
@@ -246,6 +262,14 @@
     <div id="log"></div>
   </section>
 </main>
+
+<div id="lightbox" style="display:none">
+  <div id="lightboxBox">
+    <button type="button" id="lightboxClose" title="Close (Esc)">✕</button>
+    <img id="lightboxImg" alt="">
+    <div id="lightboxCap"></div>
+  </div>
+</div>
 
 <script>
 let currentJob = null, lastState = null;
@@ -536,6 +560,9 @@ function showReview(job) {
     img.className = 'revthumb';
     if (e.image) img.src = '/api/file?path=' + encodeURIComponent(e.image);
     img.alt = e.name || '';
+    img.addEventListener('click', () => {
+      if (e.image || img.src) openLightbox(img.src, e.name);
+    });
     const head = document.createElement('div');
     const b = document.createElement('b'); b.textContent = e.name || '(unnamed)';
     const kind = document.createElement('span'); kind.className = 'revkind';
@@ -612,6 +639,22 @@ $('cancelBtn').addEventListener('click', async () => {
   } finally {
     $('cancelBtn').disabled = false;
   }
+});
+
+// -- Lightbox: large preview of a sheet during review ----------------------
+function openLightbox(src, caption) {
+  $('lightboxImg').src = src;
+  $('lightboxCap').textContent = caption || '';
+  $('lightbox').style.display = 'flex';
+}
+function closeLightbox() { $('lightbox').style.display = 'none'; }
+$('lightbox').addEventListener('click', e => {
+  if (e.target === $('lightbox')) closeLightbox();   // click outside the box
+});
+$('lightboxClose').addEventListener('click', closeLightbox);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && $('lightbox').style.display === 'flex')
+    closeLightbox();
 });
 
 function esc(s) {
