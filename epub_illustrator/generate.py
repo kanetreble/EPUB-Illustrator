@@ -53,11 +53,16 @@ def save_named_sheet(src: str, sheets_dir: Path, name: str,
                      library: Path | None = None) -> str:
     """Store a freshly rendered sheet under the character's NAME in the
     output folder (easy to review), mirroring it into the shared library
-    so later books/runs reuse it instead of redrawing."""
+    so later books/runs reuse it instead of redrawing. The runner's qwen_
+    output is MOVED (renamed), not copied — no duplicate files left behind."""
     dest = sheets_dir / (_slug(name) + ".png")
     sheets_dir.mkdir(parents=True, exist_ok=True)
     try:
         shutil.copyfile(src, dest)
+        try:
+            Path(src).unlink()   # rename semantics: drop the qwen_ original
+        except OSError:
+            pass                 # locked/odd path — leave the original alone
     except OSError:
         return src
     if library:
