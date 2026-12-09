@@ -8,6 +8,8 @@ come from the Hermes skills directory; override with runner_dir.
 from __future__ import annotations
 
 import json
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -16,6 +18,55 @@ from pathlib import Path
 DEFAULT_RUNNER_DIR = Path(
     r"C:\Users\kanet\AppData\Local\hermes\skills"
 )
+
+
+def _slug(name: str) -> str:
+    s = re.sub(r"[^a-z0-9]+", "-", (name or "").lower()).strip("-")
+    return s or "entity"
+
+
+def resolve_sheet(name: str, sheets_dir: Path,
+                  library: Path | None) -> str | None:
+    """Existing sheet for `name`: this run's output folder first, then the
+    shared library — so a character drawn once is reused, not regenerated.
+    A library hit is mirrored into sheets_dir so the run's folder is
+    self-contained. Returns the path, or None when nothing exists yet."""
+    named = sheets_dir / (_slug(name) + ".png")
+    if named.exists():
+        return str(named)
+    src = None
+    if library:
+        lib = library / (_slug(name) + ".png")
+        if lib.exists():
+            src = str(lib)
+    if src is None:
+        return None
+    sheets_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copyfile(src, named)
+    except OSError:
+        return src
+    return str(named)
+
+
+def save_named_sheet(src: str, sheets_dir: Path, name: str,
+                     library: Path | None = None) -> str:
+    """Store a freshly rendered sheet under the character's NAME in the
+    output folder (easy to review), mirroring it into the shared library
+    so later books/runs reuse it instead of redrawing."""
+    dest = sheets_dir / (_slug(name) + ".png")
+    sheets_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copyfile(src, dest)
+    except OSError:
+        return src
+    if library:
+        try:
+            library.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(dest, library / dest.name)
+        except OSError:
+            pass
+    return str(dest)
 
 
 def _runner_paths(runner_dir: Path | None):

@@ -37,10 +37,14 @@ lighting, palette and mood.
 add no text.
 - Name recurring characters concretely by appearance when the excerpt gives \
 clues; never invent proper nouns not in the excerpt.
-- If a NAMED SUBJECTS block is given, describe each listed subject exactly \
-according to its sheet — same face, build and clothing in every image.
-- If reference sheet images are attached, describe each attached subject \
-exactly as drawn in its sheet (hair, eyes, clothing, build, props).
+- If a NAMED SUBJECTS block is given, keep each subject's FACE, HAIR, EYES \
+and BUILD exactly as its sheet draws them; CLOTHING, carried items and \
+surroundings follow THIS scene — describe what the excerpt says the subject \
+wears, holds or stands in, even when it differs from the sheet.
+- If reference sheet images are attached, match the drawn face, hair and \
+build, but describe any scene-specific appearance the excerpt gives \
+(a different outfit, a held item, a new location, weather, lighting) \
+instead of repeating the sheet's own outfit or background.
 - No empty quality boosters ("8K", "masterpiece", "trending").
 - No meta language ("this image shows", "a prompt for").
 - If a STYLE block is given, its style applies to the image; weave it in \
@@ -141,8 +145,10 @@ def _parse_entities_json(text: str) -> list[dict]:
 
 
 def sheet_prompt(name: str, kind: str, description: str | None,
-                 style: str | None) -> str:
-    """Prompt for generating a reference sheet image (t2i) for an entity."""
+                 style: str | None, feedback: str | None = None) -> str:
+    """Prompt for generating a reference sheet image (t2i) for an entity.
+    `feedback` is the reviewer's note on a previous attempt (what to change
+    and/or why it missed) — folded in so a redraw actually differs."""
     base = (description or "").strip()
     if kind == "location":
         what = (f'Reference sheet for the location "{name}"'
@@ -164,6 +170,12 @@ def sheet_prompt(name: str, kind: str, description: str | None,
                 "neutral background.")
     if style:
         what += f" Style: {style}"
+    fb = (feedback or "").strip()
+    if fb:
+        what += (f" Redraw feedback: {fb} — apply it: change what the "
+                 f"feedback names (features, clothing, props, pose, "
+                 f"background) and keep everything else consistent with "
+                 f"the description above.")
     return what
 
 
@@ -194,7 +206,8 @@ def build_prompt(base_url: str, chunk: Chunk, book_title: str,
         user += f"\nSTYLE (apply to the image):\n{style}\n"
     with_desc = [e for e in mentioned if (e.get("description") or "").strip()]
     if with_desc:
-        user += "\nNAMED SUBJECTS IN THIS EXCERPT (keep appearances consistent):\n"
+        user += ("\nNAMED SUBJECTS IN THIS EXCERPT (face/hair/build stay as "\
+                 "drawn; clothing, items and location follow the scene):\n")
         for e in with_desc:
             user += f"- {e['name'].strip()}: {e['description'].strip()}\n"
     user += f"\nEXCERPT:\n{excerpt}"
@@ -208,8 +221,10 @@ def build_prompt(base_url: str, chunk: Chunk, book_title: str,
             parts.append({"type": "image_url",
                           "image_url": {"url": llm._data_url(e["image"])}})
             parts.append({"type": "text",
-                          "text": f"Reference sheet for {e['name'].strip()} "
-                                  f"(describe this subject exactly as drawn):"})
+                          "text": f"Reference sheet for {e['name'].strip()} "\
+                                  f"(base appearance: face, hair, build as "\
+                                  f"drawn; scene-specific clothing, items "\
+                                  f"and location come from the excerpt):"})
         parts.append({"type": "text", "text": user})
         content = parts
     messages = [

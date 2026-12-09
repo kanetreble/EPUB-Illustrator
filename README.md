@@ -47,6 +47,17 @@ while the run waits) and then **Confirm & run illustrations** (or **Cancel
 run**). A forgotten review auto-continues after an hour. Runs that only use
 uploaded sheets never pause.
 
+Each review card has a **feedback box**: describe what should be different
+—or why the first sheet missed—and Regenerate folds it into the redraw
+prompt (and keeps it with the entity for later reference). Sheets are saved
+under the character's **name** (`sheets/<name>.png` in the run's output
+folder) and mirrored into a shared **sheet library** (default
+`~\.epub-illustrator\sheets`; change it under Advanced → Sheet library).
+Later runs check the output folder first, then the library, and **reuse** an
+existing sheet instead of redrawing it. Prompts written from a sheet keep
+the drawn face, hair and build, but describe scene-specific clothing, items
+and locations from the excerpt.
+
 ## Usage
 
 ```bash

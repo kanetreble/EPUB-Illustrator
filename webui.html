@@ -72,6 +72,7 @@
   .revmeta p { margin: 6px 0 0; color: var(--muted); font-size: 13px; }
   .revkind { color: var(--accent2); font-size: 12px; border: 1px solid var(--border);
              border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+  .revmeta .revfb { margin-top: 8px; min-height: 44px; font-size: 13px; }
   #review h2 { font-size: 15px; margin: 0 0 4px; color: var(--muted);
                font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
   #reviewGrid { max-height: 60vh; overflow-y: auto; }
@@ -192,6 +193,11 @@
       <input type="number" id="excerpt" value="2500">
       <label for="outdir">Output directory</label>
       <input type="text" id="outdir" placeholder="(default: next to the EPUB)" spellcheck="false">
+      <label for="sheetlib">Sheet library (shared across books)</label>
+      <input type="text" id="sheetlib" placeholder="(default: ~\.epub-illustrator\sheets)" spellcheck="false">
+      <p class="hint">Generated sheets are saved under the character's name
+      here and in the library; later runs reuse an existing sheet instead of
+      redrawing it.</p>
     </details>
 
     <button class="run" id="run" onclick="startRun()">Generate</button>
@@ -397,6 +403,7 @@ async function startRun() {
     generate_sheets: $('gensheets').checked,
     aspect: $('aspect').value || null,
     megapixels: parseFloat($('mp').value) || null,
+    sheet_library: $('sheetlib').value.trim() || null,
   };
   $('run').disabled = true;
   $('review').style.display = 'none';
@@ -529,8 +536,6 @@ function showReview(job) {
     img.className = 'revthumb';
     if (e.image) img.src = '/api/file?path=' + encodeURIComponent(e.image);
     img.alt = e.name || '';
-    const meta = document.createElement('div');
-    meta.className = 'revmeta';
     const head = document.createElement('div');
     const b = document.createElement('b'); b.textContent = e.name || '(unnamed)';
     const kind = document.createElement('span'); kind.className = 'revkind';
@@ -538,7 +543,16 @@ function showReview(job) {
     head.append(b, document.createTextNode(' '), kind);
     const desc = document.createElement('p');
     desc.textContent = e.description || '(no description)';
-    meta.append(head, desc);
+    const fb = document.createElement('textarea');
+    fb.className = 'revfb';
+    fb.rows = 2;
+    fb.placeholder = 'Feedback for a redraw — what should be different, or '
+      + 'why the first sheet missed (hair, eyes, outfit, props, pose, '
+      + 'background…). Sent with Regenerate.';
+    fb.value = e.feedback || '';
+    const col = document.createElement('div');
+    col.className = 'revmeta';
+    col.append(head, desc, fb);
     const btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'browse';
     btn.style.cssText = 'margin:0; flex-shrink:0';
@@ -548,11 +562,13 @@ function showReview(job) {
       try {
         const r = await fetch('/api/regen_sheet', {method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({job: job.id, name: e.name})});
+          body: JSON.stringify({job: job.id, name: e.name,
+                                feedback: fb.value.trim() || null})});
         const j = await r.json();
         if (j.image) {
           img.src = '/api/file?path=' + encodeURIComponent(j.image) +
                     '&t=' + Date.now();
+          fb.value = '';  // consumed — don't re-apply it next time
         } else if (j.error) {
           alert('Regenerate failed: ' + j.error);
         }
@@ -561,7 +577,7 @@ function showReview(job) {
       }
       btn.disabled = false; btn.textContent = 'Regenerate';
     });
-    div.append(img, meta, btn);
+    div.append(img, col, btn);
     grid.appendChild(div);
   }
 }

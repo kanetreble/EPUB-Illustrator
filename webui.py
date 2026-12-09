@@ -38,6 +38,7 @@ JOBS: dict[int, dict] = {}
 JOBS_LOCK = threading.Lock()
 RUN_LOCK = threading.Lock()  # one run at a time (shared LLM + ComfyUI)
 REVIEW: dict[int, threading.Event] = {}  # jid -> pause event (sheet review)
+DEFAULT_SHEET_LIBRARY = Path.home() / ".epub-illustrator" / "sheets"
 _ids = itertools.count(1)
 
 
@@ -153,9 +154,12 @@ def _run(job: dict, s: dict) -> None:
     # 3b. entity reference sheets (characters / locations / items)
     comfy = (s.get("comfy_host") or "").strip() or "http://127.0.0.1:8188"
     runner_dir = Path(s["runner_dir"]) if s.get("runner_dir") else None
+    lib_in = str(s.get("sheet_library") or "").strip()
+    library = Path(lib_in).expanduser() if lib_in else DEFAULT_SHEET_LIBRARY
     generated_any = False
     if entities:
         _log(job, "entities: " + ", ".join(e["name"].strip() for e in entities))
+        _log(job, f"sheet library: {library}")
         missing = [e for e in entities if not e.get("image")]
         if missing and s.get("generate_sheets", True):
             if not generate.comfy_up(comfy):
@@ -165,10 +169,15 @@ def _run(job: dict, s: dict) -> None:
                 sheets_dir = out_dir / "sheets"
                 sheets_dir.mkdir(exist_ok=True)
                 for e in missing:
-                    sheet = sheets_dir / (_slug(e["name"]) + ".png")
-                    if sheet.exists():  # cached from an earlier run
+                    existing = generate.resolve_sheet(
+                        e["name"], sheets_dir, library)
+                    if existing:
+                        # drawn before (this folder or the shared library):
+                        # reuse it instead of regenerating
                         with JOBS_LOCK:
-                            e["image"] = str(sheet)
+                            e["image"] = existing
+                        _log(job, f"  reusing existing sheet for "
+                                  f"{e['name'].strip()}: {existing}")
                         continue
                     with JOBS_LOCK:
                         job["phase"] = f"sheet: {e['name']}"
@@ -181,10 +190,14 @@ def _run(job: dict, s: dict) -> None:
                         sheets_dir, _slug(e["name"]), reference=None,
                         host=comfy, runner_dir=runner_dir)
                     if res and res.get("file"):
+                        # save under the character's NAME for easy review,
+                        # mirroring into the shared library for later reuse
+                        saved = generate.save_named_sheet(
+                            res["file"], sheets_dir, e["name"], library)
                         with JOBS_LOCK:
-                            e["image"] = res["file"]
+                            e["image"] = saved
                         generated_any = True
-                        _log(job, f"  sheet: {res['file']}")
+                        _log(job, f"  sheet: {saved}")
                     else:
                         _log(job, f"  sheet issue: {(res or {}).get('status')} "
                                   f"{((res or {}).get('error') or '')[:120]}")
@@ -193,7 +206,8 @@ def _run(job: dict, s: dict) -> None:
     with JOBS_LOCK:
         job["entities"] = entities
         job["_ctx"] = {"style": style, "comfy": comfy,
-                       "runner_dir": str(runner_dir) if runner_dir else None}
+                       "runner_dir": str(runner_dir) if runner_dir else None,
+                       "library": str(library)}
 
     # pause for review when THIS run generated sheets: the user confirms
     # (or regenerates individual sheets) before prompts/renders proceed
@@ -448,6 +462,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             job = JOBS.get(int(s.get("job") or -1))
             name = (s.get("name") or "").strip()
+            feedback = (s.get("feedback") or "").strip()
             ent = None
             if job:
                 with JOBS_LOCK:
@@ -468,15 +483,22 @@ class Handler(BaseHTTPRequestHandler):
             # so ComfyUI is free to use
             res = generate.render(
                 prompts.sheet_prompt(name, ent.get("kind") or "character",
-                                     ent.get("description"), ctx.get("style")),
+                                     ent.get("description"), ctx.get("style"),
+                                     feedback=feedback),
                 sheets_dir, _slug(name), reference=None,
                 host=ctx.get("comfy") or "http://127.0.0.1:8188",
                 runner_dir=Path(ctx["runner_dir"]) if ctx.get("runner_dir")
                 else None)
             if res and res.get("file"):
+                saved = generate.save_named_sheet(
+                    res["file"], sheets_dir, name,
+                    Path(ctx["library"]).expanduser()
+                    if ctx.get("library") else None)
                 with JOBS_LOCK:
-                    ent["image"] = res["file"]
-                self._send(200, {"image": res["file"]})
+                    ent["image"] = saved
+                    if feedback:
+                        ent["feedback"] = feedback  # keep for later reference
+                self._send(200, {"image": saved})
             else:
                 self._send(200, {"image": None,
                                  "error": (res or {}).get("error")
