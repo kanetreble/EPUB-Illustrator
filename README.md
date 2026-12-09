@@ -41,6 +41,12 @@ let ComfyUI draft missing ones), and "Detect from book" asks the LLM to
 propose entities. Descriptions are woven into every prompt; a chunk that
 mentions an entity uses that entity's sheet as its ComfyUI reference.
 
+When a run **generates** sheets it pauses for review before writing prompts:
+the sheet gallery lets you **Regenerate** any sheet (fresh seed, rendered
+while the run waits) and then **Confirm & run illustrations** (or **Cancel
+run**). A forgotten review auto-continues after an hour. Runs that only use
+uploaded sheets never pause.
+
 ## Usage
 
 ```bash
