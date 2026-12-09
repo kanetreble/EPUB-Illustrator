@@ -128,6 +128,8 @@
   .item .head { font-size: 13px; color: var(--muted); margin-bottom: 6px;
                 display: flex; gap: 10px; align-items: baseline; }
   .item .head .id { color: var(--accent2); font-weight: 600; }
+  .item .head .seed { color: var(--muted); font-family: ui-monospace, Consolas,
+                      monospace; font-size: 12px; }
   .item .prompt { font-size: 14px; white-space: pre-wrap; }
   .item img { max-width: 240px; border-radius: 8px; margin-top: 10px;
               border: 1px solid var(--border); display: block; }
@@ -530,7 +532,9 @@ function renderJob(job) {
       '<div class="item">' +
         '<div class="head"><span class="id">#' + it.id + '</span>' +
         '<span>' + esc(it.chapter) + '</span>' +
-        '<span>pp. ' + it.pages[0] + '–' + it.pages[1] + '</span></div>' +
+        '<span>pp. ' + it.pages[0] + '–' + it.pages[1] + '</span>' +
+        (it.seed != null ? '<span class="seed">seed ' + it.seed + '</span>' : '') +
+        '</div>' +
         '<div class="prompt">' + esc(it.prompt) + '</div>' +
         (it.image ? '<img src="/api/file?path=' + encodeURIComponent(it.image) +
           '" alt="chunk ' + it.id + '">' : '') +

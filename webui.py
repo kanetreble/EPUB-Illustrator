@@ -197,7 +197,7 @@ def _run(job: dict, s: dict) -> None:
                         with JOBS_LOCK:
                             e["image"] = saved
                         generated_any = True
-                        _log(job, f"  sheet: {saved}")
+                        _log(job, f"  sheet (seed {res.get('seed')}): {saved}")
                     else:
                         _log(job, f"  sheet issue: {(res or {}).get('status')} "
                                   f"{((res or {}).get('error') or '')[:120]}")
@@ -273,13 +273,18 @@ def _run(job: dict, s: dict) -> None:
                     reference=ref, host=comfy, runner_dir=runner_dir,
                     aspect=(s.get("aspect") or "").strip() or None,
                     megapixels=float(s["megapixels"]) if s.get("megapixels") else None)
-                if res and res.get("file"):
+                if res:
                     with JOBS_LOCK:
-                        r["image"] = res["file"]
-                    _log(job, f"  image {r['id']}: {res['file']}")
-                elif res:
-                    _log(job, f"  render issue: {res.get('status')} "
-                              f"{(res.get('error') or '')[:120]}")
+                        if res.get("seed") is not None:
+                            r["seed"] = res["seed"]
+                        if res.get("file"):
+                            r["image"] = res["file"]
+                    if res.get("file"):
+                        _log(job, f"  image {r['id']} (seed {res.get('seed')}): "
+                                  f"{res['file']}")
+                    else:
+                        _log(job, f"  render issue: {res.get('status')} "
+                                  f"{(res.get('error') or '')[:120]}")
 
     # 6. write outputs (same as CLI)
     meta = {
@@ -498,7 +503,7 @@ class Handler(BaseHTTPRequestHandler):
                     ent["image"] = saved
                     if feedback:
                         ent["feedback"] = feedback  # keep for later reference
-                self._send(200, {"image": saved})
+                self._send(200, {"image": saved, "seed": res.get("seed")})
             else:
                 self._send(200, {"image": None,
                                  "error": (res or {}).get("error")

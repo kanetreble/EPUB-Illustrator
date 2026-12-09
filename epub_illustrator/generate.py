@@ -8,6 +8,7 @@ come from the Hermes skills directory; override with runner_dir.
 from __future__ import annotations
 
 import json
+import random
 import re
 import shutil
 import subprocess
@@ -119,10 +120,14 @@ def render(prompt: str, out_dir: Path, prefix: str, *,
            reference: str | None = None, host: str = "http://127.0.0.1:8188",
            runner_dir: Path | None = None, aspect: str | None = None,
            megapixels: float | None = None, steps: int | None = None,
-           timeout_s: int = 1200) -> dict | None:
-    """Render one prompt. Returns {'status': ..., 'file': ...} or None."""
+           seed: int | None = None, timeout_s: int = 1200) -> dict | None:
+    """Render one prompt. Returns {'status': ..., 'file': ..., 'seed': ...}
+    or None. The seed is RANDOMISED per generation unless one is given —
+    every image gets its own draw."""
     edit_runner, t2i_runner = _runner_paths(runner_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    if seed is None:
+        seed = random.SystemRandom().randrange(2**53)
     if reference and edit_runner.exists():
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False,
                                          encoding="utf-8") as f:
@@ -130,7 +135,7 @@ def render(prompt: str, out_dir: Path, prefix: str, *,
             prompt_file = f.name
         cmd = [sys.executable, str(edit_runner), "--prompt-file", prompt_file,
                "--ref", reference, "--out", str(out_dir), "--prefix", prefix,
-               "--host", host]
+               "--host", host, "--seed", str(seed)]
         if aspect:
             # edit runner wants a plain A:B ratio, not the ResolutionSelector
             # vocabulary ("16:9 (Widescreen)" -> "16:9")
@@ -139,7 +144,7 @@ def render(prompt: str, out_dir: Path, prefix: str, *,
             cmd += ["--megapixels", str(megapixels)]
     elif t2i_runner.exists():
         cmd = [sys.executable, str(t2i_runner), prompt,
-               "--out", str(out_dir), "--host", host]
+               "--out", str(out_dir), "--host", host, "--seed", str(seed)]
         if aspect:
             cmd += ["--aspect", aspect]
         if megapixels:
@@ -152,7 +157,7 @@ def render(prompt: str, out_dir: Path, prefix: str, *,
         proc = subprocess.run(cmd, capture_output=True, text=True,
                               timeout=timeout_s)
     except subprocess.TimeoutExpired:
-        return {"status": "timeout"}
+        return {"status": "timeout", "seed": seed}
     if proc.returncode != 0:
-        return {"status": "error", "error": proc.stderr[-500:]}
-    return {"status": "ok", "file": _extract_image(proc.stdout)}
+        return {"status": "error", "error": proc.stderr[-500:], "seed": seed}
+    return {"status": "ok", "file": _extract_image(proc.stdout), "seed": seed}

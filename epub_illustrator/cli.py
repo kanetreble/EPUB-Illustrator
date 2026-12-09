@@ -156,6 +156,9 @@ def main(argv: list[str] | None = None) -> int:
                     host=args.comfy_host,
                     runner_dir=runner_dir, aspect=args.aspect,
                     megapixels=args.megapixels)
+                if res and res.get("seed") is not None:
+                    r["seed"] = res["seed"]
+                    print(f"    seed {res['seed']}")
                 if res and res.get("file"):
                     r["image"] = res["file"]
                 elif res:
